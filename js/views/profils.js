@@ -43,9 +43,9 @@ export function Profils() {
     <${Barre} />
     <${Plaque} sous="Ce que chacun mange, comparé à ses besoins du jour">Profils<//>
 
-    <div class="filtres profils-choix" role="tablist" aria-label="Profils">
+    <div class="filtres profils-choix" role="group" aria-label="Profils">
       ${profils.map(
-        (p) => html`<button role="tab" aria-selected=${p.id === profil?.id} class=${`filtre${p.id === profil?.id ? ' actif' : ''}`} onClick=${() => choisir(p.id)}>${p.nom}</button>`,
+        (p) => html`<button aria-pressed=${p.id === profil?.id} class=${`filtre${p.id === profil?.id ? ' actif' : ''}`} onClick=${() => choisir(p.id)}>${p.nom}</button>`,
       )}
       <button class="filtre filtre-ajout" onClick=${() => setEdition({})} aria-label="Ajouter un profil">${Ico.plus()}<span>Profil</span></button>
     </div>

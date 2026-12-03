@@ -1,31 +1,12 @@
 import { html, useState, useMemo } from '../vendor/htm-preact.js';
 import { store } from '../store.js';
 import { useStore, Plaque, Barre, Ico, naviguer } from '../ui.js';
-import { norm, slug, nombre, aujourdhui } from '../util.js';
+import { norm, nombre, aujourdhui } from '../util.js';
 import { parPart } from '../nutrition.js';
 
 const UNITES = ['g', 'ml', 'pièce', 'c. à s.', 'c. à c.'];
 const DIFFICULTES = ['', 'Facile', 'Moyenne', 'Difficile'];
 const TYPES_BASE = ['Plat', 'Entrée', 'Apéro', 'Dessert', 'Boulangerie', 'Sauce & base'];
-
-const vide = () => ({
-  id: '',
-  nom: '',
-  type: 'Plat',
-  etiquettes: [],
-  sources: [],
-  url: '',
-  portions: 4,
-  preparation: 0,
-  cuisson: 0,
-  repos: 0,
-  difficulte: '',
-  allergenes: '',
-  ingredients: [],
-  intro: '',
-  ingredients_texte: '',
-  etapes: '',
-});
 
 // Poids d'une pièce déjà connu dans le livre pour un aliment donné.
 function poidsUnitaires(recettes) {
@@ -46,11 +27,19 @@ function poidsAuto(l, unitaires) {
   return null;
 }
 
+// Modification d'une recette existante (les nouvelles recettes arrivent par Claude, voir la skill yummy-recettes).
 export function Edition({ id }) {
   const s = useStore();
-  const existante = id && s.local.recettes.recettes.find((r) => r.id === id);
+  const existante = s.local.recettes.recettes.find((r) => r.id === id);
+  if (!existante)
+    return html`<main class="vue"><${Barre} retour="#/recettes" retourLabel="Recettes" /><div class="vide"><p>Cette recette n’existe pas.</p></div></main>`;
+  return html`<${Formulaire} existante=${existante} />`;
+}
+
+function Formulaire({ existante }) {
+  const s = useStore();
   const [f, setF] = useState(() => {
-    const base = existante ? JSON.parse(JSON.stringify(existante)) : vide();
+    const base = JSON.parse(JSON.stringify(existante));
     base.ingredients = base.ingredients.map((i) => ({ ...i, _cle: Math.random(), _poidsManuel: true }));
     base._etiquettes = (base.etiquettes || []).join(', ');
     base._source = (base.sources || []).join(', ');
@@ -108,23 +97,15 @@ export function Edition({ id }) {
     if (!r.ingredients.length) err.push('Ajoute au moins un ingrédient.');
     setErreurs(err);
     if (err.length) return;
-    if (!existante) {
-      let base = slug(r.nom) || 'recette';
-      let nid = base;
-      for (let k = 2; s.local.recettes.recettes.some((x) => x.id === nid); k++) nid = `${base}-${k}`;
-      r.id = nid;
-      r.ajoutee_le = aujourdhui();
-    } else r.modifiee_le = aujourdhui();
+    r.modifiee_le = aujourdhui();
     store.faire('recettes', 'recette.enregistrer', { recette: r });
     store.afficher('Recette enregistrée');
     naviguer(`#/recette/${r.id}`);
   };
 
-  if (!existante)
-    return html`<main class="vue"><${Barre} retour="#/recettes" retourLabel="Recettes" /><div class="vide"><p>Cette recette n’existe pas.</p></div></main>`;
   return html`<main class="vue">
-    <${Barre} retour=${existante ? `#/recette/${existante.id}` : '#/recettes'} retourLabel="Annuler" />
-    <${Plaque}>${existante ? 'Modifier la recette' : 'Nouvelle recette'}<//>
+    <${Barre} retour=${`#/recette/${existante.id}`} retourLabel="Annuler" />
+    <${Plaque}>Modifier la recette<//>
     <form class="formulaire" onSubmit=${enregistrer} novalidate>
       <label class="champ">
         <span>Nom</span>
@@ -201,6 +182,17 @@ export function Edition({ id }) {
   </main>`;
 }
 
+// Noms d'aliments déjà normalisés, calculés une fois par table (et non à chaque frappe).
+const index = new WeakMap();
+function nomsAliments(aliments) {
+  let l = index.get(aliments);
+  if (!l) {
+    l = Object.keys(aliments).map((n) => [n, norm(n)]);
+    index.set(aliments, l);
+  }
+  return l;
+}
+
 function LigneIngredient({ i, maj, retirer, aliments }) {
   const [cherche, setCherche] = useState(false);
   const [q, setQ] = useState('');
@@ -208,8 +200,7 @@ function LigneIngredient({ i, maj, retirer, aliments }) {
     if (!cherche) return [];
     const mots = norm(q || i.nom).split(/\s+/).filter(Boolean);
     if (!mots.length) return [];
-    return Object.keys(aliments)
-      .map((n) => [n, norm(n)])
+    return nomsAliments(aliments)
       .filter(([, nn]) => mots.every((m) => nn.includes(m)))
       .sort((a, b) => a[1].indexOf(mots[0]) - b[1].indexOf(mots[0]) || a[0].length - b[0].length)
       .slice(0, 8)

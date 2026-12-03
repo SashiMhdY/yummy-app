@@ -1,6 +1,6 @@
 import { html, useState, useMemo, useEffect } from '../vendor/htm-preact.js';
 import { store } from '../store.js';
-import { useStore, Plaque, Barre, Feuille, Compteur, Ico, naviguer, Image, Puce, MiniMacros, MACROS, niveauKcal } from '../ui.js';
+import { useStore, Plaque, Barre, Feuille, Compteur, Ico, naviguer, Image, Puce, MiniMacros, MACROS, niveauKcal, memo } from '../ui.js';
 import { norm, slug, duree, nombre, quantite, lundi, addDays, toISO, jourCourt, uid, jourLong, lienWeb } from '../util.js';
 import { parPart, chargerDetails, detailsParPart, AR } from '../nutrition.js';
 import { md } from '../md.js';
@@ -44,7 +44,17 @@ const site = (url) => {
 };
 // Filtre de type gardé seulement pendant que l'app est ouverte (retour depuis une recette), jamais d'une ouverture à l'autre.
 let filtreSession = '';
-const parNom = (a, b) => a.localeCompare(b, 'fr', { sensitivity: 'base' });
+const parNom = new Intl.Collator('fr', { sensitivity: 'base' }).compare;
+// Texte où chercher, calculé une fois par recette.
+const foins = new WeakMap();
+const foinDe = (r) => {
+  let f = foins.get(r);
+  if (f == null) {
+    f = norm([r.nom, r.type, ...(r.etiquettes || []), ...(r.sources || []), ...r.ingredients.map((i) => i.nom)].join(' '));
+    foins.set(r, f);
+  }
+  return f;
+};
 
 // ---------- Photos ----------
 
@@ -179,6 +189,26 @@ function DetailsNutrition({ recette, pp }) {
 }
 
 // ---------- Liste ----------
+// Une ligne de la liste, redessinée seulement si sa recette (ou le tri) change.
+const LigneRecette = memo(({ r, tri, aliments }) => {
+  const pp = parPart(r, aliments);
+  return html`<li class="ligne-recette">
+      ${r.photo
+        ? html`<a href=${`#/recette/${r.id}`} class="vignette" tabindex="-1" aria-hidden="true"><${Image} chemin=${r.photo.mini} /></a>`
+        : html`<${BoutonPhoto} envoyer=${(f) => envoyerPhoto(r, f)} classe="vignette vignette-vide" label=${`Ajouter une photo de ${r.nom}`}>${Ico.plus()}<//>`}
+      <a href=${`#/recette/${r.id}`} class="ligne-texte">
+        <span class="liste-nom">${r.nom}</span>
+        <span class="liste-meta">
+          <span>${r.type}</span>
+          ${tri === 'web' && site(r.url) && html`<span>${site(r.url)}</span>`}
+          ${r.preparation + r.cuisson > 0 && html`<span class="avec-ico">${Ico.horloge()}${duree(r.preparation + r.cuisson)}</span>`}
+        </span>
+        ${pp.kcal > 0 && html`<${MiniMacros} pp=${pp} />`}
+      </a>
+      <${Etoile} recette=${r} />
+    </li>`;
+});
+
 export function Recettes() {
   const s = useStore();
   const [q, setQ] = useState('');
@@ -196,7 +226,7 @@ export function Recettes() {
       .filter((r) => {
         if (type && r.type !== type) return false;
         if (!n) return true;
-        const foin = norm([r.nom, r.type, ...(r.etiquettes || []), ...(r.sources || []), ...r.ingredients.map((i) => i.nom)].join(' '));
+        const foin = foinDe(r);
         return n.split(/\s+/).every((m) => foin.includes(m));
       })
       .sort((a, b) => parNom(a.nom, b.nom));
@@ -241,24 +271,7 @@ export function Recettes() {
     localStorage.setItem(LS_TRI, t);
     setTri(t);
   };
-  const ligne = (r) => {
-    const pp = parPart(r, s.aliments);
-    return html`<li key=${r.id} class="ligne-recette">
-      ${r.photo
-        ? html`<a href=${`#/recette/${r.id}`} class="vignette" tabindex="-1" aria-hidden="true"><${Image} chemin=${r.photo.mini} /></a>`
-        : html`<${BoutonPhoto} envoyer=${(f) => envoyerPhoto(r, f)} classe="vignette vignette-vide" label=${`Ajouter une photo de ${r.nom}`}>${Ico.plus()}<//>`}
-      <a href=${`#/recette/${r.id}`} class="ligne-texte">
-        <span class="liste-nom">${r.nom}</span>
-        <span class="liste-meta">
-          <span>${r.type}</span>
-          ${tri === 'web' && site(r.url) && html`<span>${site(r.url)}</span>`}
-          ${r.preparation + r.cuisson > 0 && html`<span class="avec-ico">${Ico.horloge()}${duree(r.preparation + r.cuisson)}</span>`}
-        </span>
-        ${pp.kcal > 0 && html`<${MiniMacros} pp=${pp} />`}
-      </a>
-      <${Etoile} recette=${r} />
-    </li>`;
-  };
+  const ligne = (r) => html`<${LigneRecette} key=${r.id} r=${r} tri=${tri} aliments=${s.aliments} />`;
 
   return html`<main class="vue">
     <${Barre} />

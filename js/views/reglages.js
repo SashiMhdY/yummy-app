@@ -1,8 +1,9 @@
 import { html, useState } from '../vendor/htm-preact.js';
 import { store } from '../store.js';
 import { useStore, Plaque, Barre, Compteur } from '../ui.js';
+import { viderPhotos } from '../photos.js';
 
-export const VERSION = '1.9.0'; // garder le même numéro que CACHE dans sw.js
+export const VERSION = '1.10.0'; // garder le même numéro que CACHE dans sw.js
 
 function FormConnexion({ bouton }) {
   const s = useStore();
@@ -55,7 +56,11 @@ export function Accueil() {
 export function Reglages() {
   const s = useStore();
   const deconnecter = () => {
-    if (confirm('Retirer la clé et les données de cet appareil ? Les données restent sur GitHub.')) store.deconnecter();
+    const n = s.file.length;
+    const perte = n ? `\n\nAttention : ${n} ${n > 1 ? 'changements pas encore envoyés seront perdus' : 'changement pas encore envoyé sera perdu'}.` : '';
+    if (!confirm(`Retirer la clé, les données et les photos de cet appareil ? Les données restent sur GitHub.${perte}`)) return;
+    store.deconnecter();
+    viderPhotos();
   };
   const etats = { ok: 'À jour', envoi: 'Envoi en cours', attente: 'En attente du réseau', erreur: 'En échec' };
   return html`<main class="vue">
