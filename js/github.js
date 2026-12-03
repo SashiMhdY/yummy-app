@@ -81,11 +81,19 @@ export class Depot {
     return j;
   }
 
-  // Lit un fichier : { texte, sha } ou { texte: null } s'il n'existe pas.
-  async lire(chemin) {
+  // Lit un fichier : { texte, sha }, { texte: null } s'il n'existe pas,
+  // ou { inchange: true } s'il a encore le SHA déjà connu (shaConnu).
+  // GitHub donne comme ETag le SHA du fichier entre guillemets : la question « seulement s'il a changé »
+  // reçoit une réponse 304 vide quand rien n'a bougé. Si GitHub changeait un jour d'ETag,
+  // la réponse serait simplement complète (200), jamais fausse.
+  async lire(chemin, shaConnu) {
+    const extra = { Accept: 'application/vnd.github.raw+json' };
+    if (shaConnu) extra['If-None-Match'] = `"${shaConnu}"`;
     const r = await this.appel(`${this.url(chemin)}?ref=${encodeURIComponent(this.branche)}&t=${Date.now()}`, {
-      headers: this.entetes({ Accept: 'application/vnd.github.raw+json' }),
+      headers: this.entetes(extra),
+      cache: 'no-store',
     });
+    if (r.status === 304) return { inchange: true };
     if (r.status === 404) return { texte: null, sha: null };
     if (!r.ok) throw new ErreurGitHub(message(r.status), { statut: r.status });
     const texte = await r.text();

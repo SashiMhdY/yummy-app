@@ -45,6 +45,20 @@ function charger(chemin) {
   return p;
 }
 
+// Photo déjà lue pendant cette session (affichage immédiat, sans attendre qu'elle approche de l'écran).
+export const photoEnMemoire = (chemin) => memoire.has(chemin);
+
+// « Oublier cet appareil » : les photos sont privées, on les retire aussi du téléphone.
+export async function viderPhotos() {
+  for (const url of memoire.values()) URL.revokeObjectURL(url);
+  memoire.clear();
+  try {
+    await caches.delete(CACHE);
+  } catch {
+    /* pas de cache disponible */
+  }
+}
+
 export function usePhoto(chemin) {
   const [url, setUrl] = useState(() => (chemin ? memoire.get(chemin) || null : null));
   const [echec, setEchec] = useState(false);

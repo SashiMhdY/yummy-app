@@ -1,4 +1,4 @@
-import { html, render, useState, useEffect } from './vendor/htm-preact.js';
+import { html, render, useState, useEffect, useLayoutEffect } from './vendor/htm-preact.js';
 import { store } from './store.js';
 import { useStore, Onglets, Toast, BanniereMaj } from './ui.js';
 import { Semaine } from './views/semaine.js';
@@ -16,17 +16,27 @@ function lireRoute() {
   return { p, q };
 }
 
+// Position de défilement de chaque onglet, retrouvée au retour (de la fiche d'une recette vers la liste, par exemple).
+const positions = new Map();
+let hashActuel = location.hash;
+let ongletMemorise = localStorage.getItem('yummy.onglet');
+
 function App() {
   const s = useStore();
   const [route, setRoute] = useState(lireRoute);
   useEffect(() => {
     const f = () => {
+      positions.set(hashActuel, window.scrollY); // la page quittée n'a pas encore bougé
+      hashActuel = location.hash;
       setRoute(lireRoute());
-      window.scrollTo(0, 0);
     };
     window.addEventListener('hashchange', f);
     return () => window.removeEventListener('hashchange', f);
   }, []);
+  // onglets (Semaine, Recettes, Courses…) : on revient où on en était ; fiches et formulaires : en haut
+  useLayoutEffect(() => {
+    window.scrollTo(0, route.p.length <= 1 ? positions.get(hashActuel) || 0 : 0);
+  }, [route]);
 
   if (!s.connecte) return html`<${Accueil} /><${Toast} />`;
 
@@ -44,7 +54,10 @@ function App() {
     vue = html`<${Semaine} q=${q} />`;
   }
   const actif = onglet === 'recette' ? 'recettes' : onglet;
-  if (['semaine', 'recettes', 'courses', 'profils'].includes(actif)) localStorage.setItem('yummy.onglet', actif);
+  if (actif !== ongletMemorise && ['semaine', 'recettes', 'courses', 'profils'].includes(actif)) {
+    ongletMemorise = actif;
+    localStorage.setItem('yummy.onglet', actif);
+  }
 
   return html`
     <${BanniereMaj} />

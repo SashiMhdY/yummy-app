@@ -29,10 +29,17 @@ export function macrosRecette(recette, aliments) {
   return t;
 }
 
+// Résultat gardé par recette : les recettes du livre ne sont jamais modifiées sur place
+// (chaque changement produit de nouveaux objets), on ne recalcule donc que si la table change.
+const cacheParPart = new WeakMap();
 export function parPart(recette, aliments) {
+  const c = cacheParPart.get(recette);
+  if (c && c.aliments === aliments) return c.pp;
   const t = macrosRecette(recette, aliments);
   const p = Math.max(1, recette.portions || 1);
-  return { kcal: t.kcal / p, proteines: t.proteines / p, glucides: t.glucides / p, lipides: t.lipides / p, fibres: t.fibres / p, sucres: t.sucres / p, sel: t.sel / p, manquants: t.manquants };
+  const pp = { kcal: t.kcal / p, proteines: t.proteines / p, glucides: t.glucides / p, lipides: t.lipides / p, fibres: t.fibres / p, sucres: t.sucres / p, sel: t.sel / p, manquants: t.manquants };
+  cacheParPart.set(recette, { aliments, pp });
+  return pp;
 }
 
 // ---------- Composition complète (table Ciqual détaillée, chargée à la demande) ----------

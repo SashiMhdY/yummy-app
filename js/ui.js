@@ -1,8 +1,23 @@
 // Composants partagés.
-import { html, useState, useEffect, useRef } from './vendor/htm-preact.js';
+import { html, useState, useEffect, useRef, Component } from './vendor/htm-preact.js';
 import { store } from './store.js';
-import { usePhoto } from './photos.js';
+import { usePhoto, photoEnMemoire } from './photos.js';
 import { nombre } from './util.js';
+
+// Composant redessiné seulement si l'une de ses propriétés a changé (les longues listes ne sont pas
+// redessinées à chaque message ou changement d'état de la synchro).
+export function memo(Rendu) {
+  return class extends Component {
+    shouldComponentUpdate(p) {
+      for (const k in p) if (p[k] !== this.props[k]) return true;
+      for (const k in this.props) if (!(k in p)) return true;
+      return false;
+    }
+    render(p) {
+      return html`<${Rendu} ...${p} />`;
+    }
+  };
+}
 
 export function useStore() {
   const [, set] = useState(0);
@@ -92,9 +107,25 @@ export function niveauKcal(kcal) {
   return ['copieux', 'Copieux'];
 }
 
+// Photo lue seulement quand elle approche de l'écran (400 px avant), pour ne pas tout télécharger d'un coup.
 export function Image({ chemin, alt = '', classe = '' }) {
-  const { url, echec } = usePhoto(chemin);
-  return html`<span class=${`image ${classe}${url ? ' prete' : ''}`}>
+  const ref = useRef();
+  const [proche, setProche] = useState(() => !chemin || photoEnMemoire(chemin) || typeof IntersectionObserver === 'undefined');
+  useEffect(() => {
+    if (proche || !ref.current) return;
+    const io = new IntersectionObserver(
+      (entrees) => {
+        if (!entrees.some((e) => e.isIntersecting)) return;
+        io.disconnect();
+        setProche(true);
+      },
+      { rootMargin: '400px 0px' },
+    );
+    io.observe(ref.current);
+    return () => io.disconnect();
+  }, [proche]);
+  const { url, echec } = usePhoto(proche ? chemin : null);
+  return html`<span ref=${ref} class=${`image ${classe}${url ? ' prete' : ''}`}>
     ${url ? html`<img src=${url} alt=${alt} decoding="async" />` : echec ? html`<span class="image-echec">Photo indisponible</span>` : null}
   </span>`;
 }
@@ -152,7 +183,21 @@ export function Feuille({ titre, onFermer, children }) {
   const ref = useRef();
   useEffect(() => {
     const prec = document.activeElement;
-    const k = (e) => e.key === 'Escape' && onFermer();
+    const k = (e) => {
+      if (e.key === 'Escape') return onFermer();
+      if (e.key !== 'Tab' || !ref.current) return;
+      // le focus reste dans la fenêtre : Tab après le dernier élément revient au premier, et inversement
+      const el = [...ref.current.querySelectorAll('a[href], button:not([disabled]), input:not([disabled]), select, textarea, [tabindex]:not([tabindex="-1"])')].filter((x) => x.offsetParent);
+      if (!el.length) return;
+      const [premier, dernier] = [el[0], el[el.length - 1]];
+      if (e.shiftKey && document.activeElement === premier) {
+        e.preventDefault();
+        dernier.focus();
+      } else if (!e.shiftKey && document.activeElement === dernier) {
+        e.preventDefault();
+        premier.focus();
+      }
+    };
     document.addEventListener('keydown', k);
     document.body.classList.add('fige');
     const f = ref.current?.querySelector('[autofocus], input, button, a');

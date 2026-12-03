@@ -1,0 +1,9 @@
+{
+  "name": "yummy-app",
+  "private": true,
+  "type": "module",
+  "description": "Application web familiale Yummy (sans compilation). Ce fichier ne sert qu'aux tests : npm test.",
+  "scripts": {
+    "test": "node --test"
+  }
+}

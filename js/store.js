@@ -68,7 +68,10 @@ const OPS = {
     'extra.retirer'(d, { semaine, id }) {
       d.extras[semaine] = (d.extras[semaine] || []).filter((x) => x.id !== id);
       if (!d.extras[semaine].length) delete d.extras[semaine];
-      if (d.coches[semaine]) delete d.coches[semaine][`x:${id}`];
+      if (d.coches[semaine]) {
+        delete d.coches[semaine][`x:${id}`];
+        if (!Object.keys(d.coches[semaine]).length) delete d.coches[semaine];
+      }
     },
     'coches.vider'(d, { semaine }) {
       delete d.coches[semaine];
@@ -78,11 +81,14 @@ const OPS = {
     'recette.enregistrer'(d, { recette }) {
       const i = d.recettes.findIndex((r) => r.id === recette.id);
       if (i >= 0) {
-        // le favori ne se change que par l'étoile : on garde la valeur enregistrée
-        const favori = d.recettes[i].favori;
+        // le favori ne se change que par l'étoile, la photo que par son bouton (ou par Claude) :
+        // on garde les valeurs enregistrées, même si elles ont changé pendant que le formulaire était ouvert
+        const { favori, photo } = d.recettes[i];
         d.recettes[i] = { ...recette };
         if (favori) d.recettes[i].favori = true;
         else delete d.recettes[i].favori;
+        if (photo) d.recettes[i].photo = photo;
+        else delete d.recettes[i].photo;
       } else d.recettes.push(recette);
       d.recettes.sort((a, b) => a.nom.localeCompare(b.nom, 'fr'));
     },
@@ -171,6 +177,7 @@ export const store = {
   aliments: {},
   alimentsSource: '',
   sync: { etat: 'ok', message: '' }, // ok | envoi | attente | erreur
+  ecritures: {}, // doc -> nombre d'envois réussis (une lecture commencée avant un envoi est ignorée)
   charge: false,
   toast: null,
   majDisponible: false,
@@ -202,15 +209,7 @@ export const store = {
     }
     this.charge = Object.keys(CHEMINS).every((d) => this.serveur[d]);
     notifier();
-    try {
-      const r = await fetch('./data/aliments.json');
-      const j = await r.json();
-      this.aliments = j.aliments;
-      this.alimentsSource = j.source;
-      notifier();
-    } catch {
-      /* hors ligne au premier lancement : macros indisponibles */
-    }
+    // la synchro démarre sans attendre la table Ciqual
     if (this.connecte) {
       this.rafraichir();
       this.envoyer();
@@ -225,6 +224,15 @@ export const store = {
     setInterval(() => {
       if (document.visibilityState === 'visible' && this.connecte && !this.envoiEnCours) this.rafraichir(['planning', 'courses', 'profils']);
     }, 45000);
+    try {
+      const r = await fetch('./data/aliments.json');
+      const j = await r.json();
+      this.aliments = j.aliments;
+      this.alimentsSource = j.source;
+      notifier();
+    } catch {
+      /* hors ligne au premier lancement : macros indisponibles */
+    }
   },
 
   async rafraichir(docs = Object.keys(CHEMINS)) {
@@ -232,8 +240,13 @@ export const store = {
     const depot = this.depot();
     await Promise.all(
       docs.map(async (doc) => {
+        const ecrituresAvant = this.ecritures[doc] || 0;
         try {
-          const { texte, sha } = await depot.lire(CHEMINS[doc]);
+          const lu = await depot.lire(CHEMINS[doc], this.serveur[doc]?.sha);
+          if (lu.inchange) return;
+          // un envoi a réussi pendant la lecture : la version lue est plus ancienne que celle qu'on vient d'écrire
+          if ((this.ecritures[doc] || 0) !== ecrituresAvant) return;
+          const { texte, sha } = lu;
           if (sha && this.serveur[doc]?.sha === sha) return;
           const data = texte ? JSON.parse(texte) : VIDES[doc]();
           this.serveur[doc] = { data, sha };
@@ -271,41 +284,59 @@ export const store = {
     this.sync = { etat: 'envoi', message: '' };
     notifier();
     const depot = this.depot();
+    let erreur = null;
     try {
+      // chaque fichier part à part : une erreur sur l'un ne bloque pas les autres
       for (const doc of Object.keys(CHEMINS)) {
         const ops = this.file.filter((o) => o.doc === doc);
         if (!ops.length) continue;
-        for (let essai = 0; ; essai++) {
-          const { texte, sha } = await depot.lire(CHEMINS[doc]);
-          const base = texte ? JSON.parse(texte) : VIDES[doc]();
-          const data = appliquer(doc, base, ops);
-          const sortie = `${JSON.stringify(data, null, 1)}\n`;
-          const msg = ops.length === 1 ? MESSAGES[ops[0].type] : `${MESSAGES[ops[0].type]} (+${ops.length - 1})`;
-          try {
-            const nouveauSha = await depot.ecrire(CHEMINS[doc], sortie, sha, msg);
-            this.serveur[doc] = { data, sha: nouveauSha };
-            LS.set(`doc.${doc}`, this.serveur[doc]);
-            this.file = this.file.filter((o) => !ops.includes(o));
-            LS.set('file', this.file);
-            this.recalculer(doc);
-            break;
-          } catch (e) {
-            if (e.conflit && essai < 4) {
-              await new Promise((r) => setTimeout(r, 400 + Math.random() * 800));
-              continue;
-            }
-            throw e;
-          }
+        try {
+          await this.envoyerDoc(depot, doc, ops);
+        } catch (e) {
+          erreur ||= e;
+          if (e instanceof ErreurGitHub && e.reseau) break; // plus de réseau : inutile d'essayer les suivants
         }
       }
-      this.sync = { etat: 'ok', message: '' };
-    } catch (e) {
-      this.erreur(e);
+      if (erreur) this.erreur(erreur);
+      else this.sync = { etat: 'ok', message: '' };
     } finally {
       this.envoiEnCours = false;
       notifier();
     }
     if (this.file.length && this.sync.etat === 'ok') this.envoyer();
+  },
+
+  // Envoie les opérations d'un fichier. Elles sont appliquées à la version déjà connue et écrites
+  // directement ; le fichier n'est relu sur GitHub qu'en cas de conflit (modifié ailleurs entre-temps).
+  async envoyerDoc(depot, doc, ops) {
+    let base = this.serveur[doc] || null;
+    for (let essai = 0; ; essai++) {
+      if (!base) {
+        const { texte, sha } = await depot.lire(CHEMINS[doc]);
+        base = { data: texte ? JSON.parse(texte) : VIDES[doc](), sha };
+      }
+      const data = appliquer(doc, base.data, ops);
+      const sortie = `${JSON.stringify(data, null, 1)}\n`;
+      const msg = ops.length === 1 ? MESSAGES[ops[0].type] : `${MESSAGES[ops[0].type]} (+${ops.length - 1})`;
+      try {
+        const nouveauSha = await depot.ecrire(CHEMINS[doc], sortie, base.sha, msg);
+        this.ecritures[doc] = (this.ecritures[doc] || 0) + 1;
+        this.serveur[doc] = { data, sha: nouveauSha };
+        LS.set(`doc.${doc}`, this.serveur[doc]);
+        this.file = this.file.filter((o) => !ops.includes(o));
+        LS.set('file', this.file);
+        this.recalculer(doc);
+        return;
+      } catch (e) {
+        if (e.conflit && essai < 4) {
+          // première fois : la version connue était dépassée, on relit tout de suite ; ensuite on patiente un peu
+          if (essai > 0) await new Promise((r) => setTimeout(r, 400 + Math.random() * 800));
+          base = null;
+          continue;
+        }
+        throw e;
+      }
+    }
   },
 
   async connecter({ owner, repo, token }) {
