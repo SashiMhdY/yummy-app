@@ -15,7 +15,8 @@ Elle s’utilise dans un navigateur et s’installe sur iPhone comme une app (Sa
   - `photos/` (photos des plats, lues avec la clé et gardées en cache sur l’appareil)
 - L’app lit et écrit ces fichiers avec l’API GitHub, grâce à une clé d’accès (« fine-grained personal access token ») limitée à ce seul dépôt privé, droit « Contents : Read and write ». La clé est saisie une fois par appareil et reste dans le navigateur.
 - Chaque modification est affichée tout de suite, gardée en attente si le réseau manque, puis envoyée. Si deux personnes modifient la même chose en même temps, l’app relit la dernière version et rejoue la modification.
-- Un service worker garde l’app disponible hors ligne (pratique au magasin).
+- Un service worker sert l’app depuis le cache de l’appareil (« cache d’abord ») : elle s’ouvre tout de suite, même sur un réseau lent, et reste disponible hors ligne (pratique au magasin). Une nouvelle version s’installe quand `sw.js` change, puis l’app propose de recharger.
+- Pour éviter de relire tout `recettes.json`, l’app envoie le SHA de la version qu’elle a déjà (`If-None-Match`) : GitHub répond « inchangé » sans renvoyer le fichier.
 
 ## Arborescence
 
@@ -28,13 +29,22 @@ js/github.js         accès à l’API GitHub
 js/nutrition.js      macros, besoins journaliers, liste de courses (rayons)
 js/photos.js         lecture, cache et envoi des photos
 js/md.js             rendu Markdown des étapes
-js/views/            écrans : semaine, recettes, courses, édition, réglages
+js/views/            écrans : semaine, recettes, courses, édition, profils, réglages
 js/vendor/           Preact + htm (sans étape de compilation)
 data/aliments.json   valeurs nutritionnelles pour 100 g
 fonts/, icons/
+tests/               tests (node --test)
 ```
 
 Pas de compilation : les fichiers sont servis tels quels.
+
+## Publier une nouvelle version
+
+1. Changer le numéro dans `sw.js` (`CACHE`) **et** dans `js/views/reglages.js` (`VERSION`). Sans ce changement, les téléphones gardent l’ancienne version.
+2. Ajouter à la liste `FICHIERS` de `sw.js` tout nouveau fichier de l’app (script, police, icône).
+3. Lancer les tests : `npm test` (Node 22, aucune dépendance à installer ; ils tournent aussi sur GitHub à chaque push). Ils vérifient notamment les deux points ci-dessus, les opérations de la file d’attente, la synchronisation et les calculs nutritionnels.
+
+Le CSS (`css/app.css`) est rangé par composant ; les sections de la fin ne gardent que les règles qui doivent passer après les autres. Avant d’en déplacer une, vérifier le rendu.
 
 ## Crédits
 
